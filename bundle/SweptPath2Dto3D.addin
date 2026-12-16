@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Add-in manifest inside the bundle (Contents\<year>\). The DLL sits next to this file. -->
+<RevitAddIns>
+  <AddIn Type="Application">
+    <Name>Swept Path 2D to 3D</Name>
+    <Assembly>SweptPath2Dto3D.dll</Assembly>
+    <AddInId>cd48a6e6-0c81-439d-97ec-e2fd3d3b698c</AddInId>
+    <FullClassName>Pnyx.SweptPath.SweptPathApplication</FullClassName>
+    <VendorId>PNYX</VendorId>
+    <VendorDescription>Pnyx SG - Swept Path 2D to 3D</VendorDescription>
+  </AddIn>
+</RevitAddIns>

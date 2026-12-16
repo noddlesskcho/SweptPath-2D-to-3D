@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Autodesk bundle manifest. install.ps1 replaces __VERSION__. UpgradeCode stays fixed for all versions. -->
+<ApplicationPackage SchemaVersion="1.0"
+                    AutodeskProduct="Revit"
+                    ProductType="Application"
+                    Name="Swept Path 2D to 3D"
+                    AppVersion="__VERSION__"
+                    FriendlyVersion="__VERSION__"
+                    Description="Turn a vehicle swept path drawn in a linked DWG into 3D solids that follow the floors and ramps."
+                    Author="Pnyx SG"
+                    ProductCode="{8A3C3D4B-80DF-45CD-BEBD-989DBD145A74}"
+                    UpgradeCode="{EBD179E3-0612-47D5-9C5B-9A0463833B91}"
+                    SupportedLocales="Enu">
+  <CompanyDetails Name="Pnyx SG" Url="https://pnyxsg.pages.dev/" Email="pynxsg@gmail.com" />
+  <RuntimeRequirements OS="Win64" Platform="Revit" SeriesMin="R2024" SeriesMax="R2027" />
+  <Components Description="Revit 2024">
+    <RuntimeRequirements OS="Win64" Platform="Revit" SeriesMin="R2024" SeriesMax="R2024" />
+    <ComponentEntry AppName="Swept Path 2D to 3D" Version="__VERSION__" ModuleName=".\Contents\2024\SweptPath2Dto3D.addin" />
+  </Components>
+  <Components Description="Revit 2025">
+    <RuntimeRequirements OS="Win64" Platform="Revit" SeriesMin="R2025" SeriesMax="R2025" />
+    <ComponentEntry AppName="Swept Path 2D to 3D" Version="__VERSION__" ModuleName=".\Contents\2025\SweptPath2Dto3D.addin" />
+  </Components>
+  <Components Description="Revit 2026">
+    <RuntimeRequirements OS="Win64" Platform="Revit" SeriesMin="R2026" SeriesMax="R2026" />
+    <ComponentEntry AppName="Swept Path 2D to 3D" Version="__VERSION__" ModuleName=".\Contents\2026\SweptPath2Dto3D.addin" />
+  </Components>
+  <Components Description="Revit 2027">
+    <RuntimeRequirements OS="Win64" Platform="Revit" SeriesMin="R2027" SeriesMax="R2027" />
+    <ComponentEntry AppName="Swept Path 2D to 3D" Version="__VERSION__" ModuleName=".\Contents\2027\SweptPath2Dto3D.addin" />
+  </Components>
+</ApplicationPackage>

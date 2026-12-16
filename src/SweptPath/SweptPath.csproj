@@ -1,0 +1,54 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Swept Path 2D to 3D, built once per Revit version (-p:RevitVersion=...):
+      2024 -> net48, 2025/2026 -> net8.0-windows, 2027 -> net10.0-windows
+    Revit API assemblies come from the Nice3point.Revit.Api reference packages (compile only).
+    Core\ holds the Revit-free geometry (chaining, meshing, height tracking); tests compile it directly.
+  -->
+  <PropertyGroup>
+    <UseWPF>true</UseWPF>
+    <PlatformTarget>x64</PlatformTarget>
+    <Platforms>x64</Platforms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>Pnyx.SweptPath</RootNamespace>
+    <AssemblyName>SweptPath2Dto3D</AssemblyName>
+    <Version>1.0.0</Version>
+    <BuildStamp>$([System.DateTime]::Now.ToString('yyyy-MM-dd HH:mm'))</BuildStamp>
+    <InformationalVersion>$(Version) build $(BuildStamp)</InformationalVersion>
+    <Product>Swept Path 2D to 3D</Product>
+    <Company>Pnyx</Company>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <MSBuildWarningsAsMessages>$(MSBuildWarningsAsMessages);MSB3277</MSBuildWarningsAsMessages>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(RevitVersion)' == '2024'">
+    <TargetFramework>net48</TargetFramework>
+    <NoWarn>$(NoWarn);CS8600;CS8601;CS8602;CS8603;CS8604</NoWarn>
+    <RevitApiPackageVersion>2024.0.0</RevitApiPackageVersion>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(RevitVersion)' == '2025'">
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <RevitApiPackageVersion>2025.4.60</RevitApiPackageVersion>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(RevitVersion)' == '2026'">
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <RevitApiPackageVersion>2026.0.4</RevitApiPackageVersion>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(RevitVersion)' == '2027'">
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <RevitApiPackageVersion>2027.0.0</RevitApiPackageVersion>
+  </PropertyGroup>
+
+  <Target Name="CheckRevitVersion" BeforeTargets="Restore;CollectPackageReferences;Build">
+    <Error Condition="'$(RevitApiPackageVersion)' == ''" Text="Unsupported RevitVersion '$(RevitVersion)'. Use 2024, 2025, 2026 or 2027." />
+  </Target>
+
+  <ItemGroup>
+    <PackageReference Include="Nice3point.Revit.Api.RevitAPI" Version="$(RevitApiPackageVersion)" ExcludeAssets="runtime" PrivateAssets="all" />
+    <PackageReference Include="Nice3point.Revit.Api.RevitAPIUI" Version="$(RevitApiPackageVersion)" ExcludeAssets="runtime" PrivateAssets="all" />
+  </ItemGroup>
+
+</Project>

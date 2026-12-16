@@ -1,0 +1,12 @@
+<Project>
+
+  <!-- One build per Revit version: dotnet build -p:RevitVersion=2024|2025|2026|2027 (default 2026).
+       Each version gets its own obj\ and bin\ folders. Must be set here, before the SDK props. -->
+  <PropertyGroup>
+    <RevitVersion Condition="'$(RevitVersion)' == ''">2026</RevitVersion>
+    <BaseIntermediateOutputPath>obj\$(RevitVersion)\</BaseIntermediateOutputPath>
+    <BaseOutputPath>bin\$(RevitVersion)\</BaseOutputPath>
+    <DefaultItemExcludes>$(DefaultItemExcludes);obj\**;bin\**</DefaultItemExcludes>
+  </PropertyGroup>
+
+</Project>
