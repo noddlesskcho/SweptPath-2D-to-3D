@@ -24,7 +24,11 @@ namespace Pnyx.SweptPath.RevitIO
             doc.GetElement(cad.GetTypeId())?.Name ?? cad.Name;
 
         /// <summary>Every line, arc, spline and polyline on the layer (also inside blocks) as plan point lists.</summary>
-        public static List<List<Vec2>> ReadLayer(Document doc, ImportInstance cad, string layer)
+        /// <param name="dump">
+        /// When given, receives every object found on the layer (type, block depth, points in mm) and every object
+        /// on the layer that could not be read, for diagnosing how a DWG is drawn.
+        /// </param>
+        public static List<List<Vec2>> ReadLayer(Document doc, ImportInstance cad, string layer, System.Text.StringBuilder? dump = null)
         {
             var options = new Options { ComputeReferences = false, IncludeNonVisibleObjects = false };
             if (cad.ViewSpecific && doc.GetElement(cad.OwnerViewId) is View owner)
@@ -36,12 +40,13 @@ namespace Pnyx.SweptPath.RevitIO
             GeometryElement? root = cad.get_Geometry(options);
             if (root != null)
             {
-                Walk(doc, root, layer, names, result);
+                Walk(doc, root, layer, names, result, dump, 0);
             }
             return result;
         }
 
-        private static void Walk(Document doc, GeometryElement element, string layer, Dictionary<ElementId, string?> names, List<List<Vec2>> result)
+        private static void Walk(Document doc, GeometryElement element, string layer, Dictionary<ElementId, string?> names,
+            List<List<Vec2>> result, System.Text.StringBuilder? dump, int depth)
         {
             foreach (GeometryObject obj in element)
             {
@@ -50,7 +55,7 @@ namespace Pnyx.SweptPath.RevitIO
                     GeometryElement? inner = instance.GetInstanceGeometry();
                     if (inner != null)
                     {
-                        Walk(doc, inner, layer, names, result);
+                        Walk(doc, inner, layer, names, result, dump, depth + 1);
                     }
                     continue;
                 }
@@ -67,6 +72,20 @@ namespace Pnyx.SweptPath.RevitIO
                 if (points != null && points.Count >= 2)
                 {
                     result.Add(points.Select(p => new Vec2(p.X, p.Y)).ToList());
+                }
+                if (dump != null)
+                {
+                    dump.Append("# ").Append(obj.GetType().Name).Append(" depth=").Append(depth)
+                        .Append(" points=").Append(points?.Count ?? 0)
+                        .AppendLine(points == null ? " NOT READ" : string.Empty);
+                    if (points != null)
+                    {
+                        foreach (XYZ p in points)
+                        {
+                            dump.Append((p.X * 304.8).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)).Append(' ')
+                                .AppendLine((p.Y * 304.8).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture));
+                        }
+                    }
                 }
             }
         }

@@ -89,7 +89,11 @@ namespace Pnyx.SweptPath.Commands
             string cadName = CadLayerReader.CadName(doc, cad);
 
             // 2. Read and join the lines on that layer; closed = envelope, open = centreline.
-            List<List<Vec2>> pieces = CadLayerReader.ReadLayer(doc, cad, layer!);
+            // Raw copy of what Revit gives for this layer, for diagnosing how a DWG is drawn.
+            var dump = new StringBuilder();
+            dump.AppendLine("# DWG: " + cadName + "  Layer: " + layer + "  (model coordinates, mm)");
+            List<List<Vec2>> pieces = CadLayerReader.ReadLayer(doc, cad, layer!, dump);
+            WriteFile(PluginInfo.LastLayerDump, dump.ToString());
             ChainResult chains = CurveChainer.Build(pieces, new ChainOptions
             {
                 JoinTolerance = Ft(1),
@@ -373,12 +377,14 @@ namespace Pnyx.SweptPath.Commands
             }
         }
 
-        private static void WriteReport(string text)
+        private static void WriteReport(string text) => WriteFile(PluginInfo.LastRunReport, text);
+
+        private static void WriteFile(string path, string text)
         {
             try
             {
                 Directory.CreateDirectory(PluginInfo.SettingsFolder);
-                File.WriteAllText(PluginInfo.LastRunReport, text);
+                File.WriteAllText(path, text);
             }
             catch (IOException)
             {

@@ -17,6 +17,8 @@ namespace Pnyx.SweptPath
         public static readonly string SettingsFolder =
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Pnyx", "SweptPath2Dto3D");
         public static readonly string LastRunReport = Path.Combine(SettingsFolder, "last-run.txt");
+        /// <summary>Raw lines read from the picked DWG layer on the last run (mm), for diagnosing a drawing.</summary>
+        public static readonly string LastLayerDump = Path.Combine(SettingsFolder, "last-layer.txt");
 
         /// <summary>InformationalVersion is "1.0.0 build 2026-12-16 18:15+commit".</summary>
         private static string Informational =>
