@@ -150,7 +150,7 @@ namespace Pnyx.SweptPath.UI
 
             if (model.EarlierSolids > 0)
             {
-                ReplaceText.Text = Count(model.EarlierSolids, "solid", "solids") + " made earlier from this DWG layer will be replaced.";
+                ReplaceText.Text = Count(model.EarlierSolids, "solid", "solids") + " made earlier from these lines will be replaced.";
                 ReplaceText.Visibility = Visibility.Visible;
             }
         }

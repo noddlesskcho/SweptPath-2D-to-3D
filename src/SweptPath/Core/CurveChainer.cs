@@ -60,156 +60,112 @@ namespace Pnyx.SweptPath.Core
     }
 
     /// <summary>
-    /// Joins loose CAD segments (lines, arc pieces, polyline pieces) into chains and sorts them:
-    /// closed = envelope, open = centreline. Duplicate segments are dropped first; points where three or more
-    /// segments meet split the chains.
+    /// Turns the picked CAD pieces (polylines, lines, arcs) into chains and sorts them: closed = envelope,
+    /// open = centreline. A piece that is closed by itself stays whole, whatever else touches it. Open pieces are
+    /// joined end to end only (never at points along a piece), so lines crossing or touching an outline cannot
+    /// split it. Identical pieces are counted once.
     /// </summary>
     public static class CurveChainer
     {
         public static ChainResult Build(IEnumerable<IReadOnlyList<Vec2>> polylines, ChainOptions options)
         {
             double tol = options.JoinTolerance;
-            var nodes = new List<Vec2>();
-            var grid = new Dictionary<(long, long), List<int>>();
+            var result = new ChainResult();
+            var seen = new HashSet<string>();
+            var open = new List<List<Vec2>>();
 
-            int NodeOf(Vec2 p)
+            foreach (IReadOnlyList<Vec2> piece in polylines)
             {
-                long cx = (long)Math.Floor(p.X / tol);
-                long cy = (long)Math.Floor(p.Y / tol);
-                for (long dx = -1; dx <= 1; dx++)
+                List<Vec2> points = DropRepeats(piece, tol);
+                if (points.Count < 2)
                 {
-                    for (long dy = -1; dy <= 1; dy++)
+                    continue;
+                }
+                if (!seen.Add(Signature(points, tol)))
+                {
+                    result.DuplicateSegments++;
+                    continue;
+                }
+                if (points.Count >= 4 && Vec2.Distance(points[0], points[points.Count - 1]) <= tol)
+                {
+                    points.RemoveAt(points.Count - 1);
+                    result.Chains.Add(MakeChain(points, true, tol));
+                }
+                else
+                {
+                    open.Add(points);
+                }
+            }
+
+            // Join open pieces end to end. An end that could join two or more others is a junction: it is joined
+            // to the nearest one and counted, so the dialog can say the drawing is ambiguous there.
+            bool joined = true;
+            while (joined)
+            {
+                joined = false;
+                for (int i = 0; i < open.Count && !joined; i++)
+                {
+                    for (int end = 0; end < 2 && !joined; end++)
                     {
-                        if (grid.TryGetValue((cx + dx, cy + dy), out List<int>? cell))
+                        Vec2 p = end == 0 ? open[i][0] : open[i][open[i].Count - 1];
+                        int best = -1;
+                        bool bestAtStart = false;
+                        double bestDistance = double.MaxValue;
+                        int matches = 0;
+                        for (int j = 0; j < open.Count; j++)
                         {
-                            foreach (int id in cell)
+                            if (j == i)
                             {
-                                if (Vec2.Distance(nodes[id], p) <= tol)
+                                continue;
+                            }
+                            double ds = Vec2.Distance(p, open[j][0]);
+                            double de = Vec2.Distance(p, open[j][open[j].Count - 1]);
+                            if (ds <= tol || de <= tol)
+                            {
+                                matches++;
+                                double d = Math.Min(ds, de);
+                                if (d < bestDistance)
                                 {
-                                    return id;
+                                    bestDistance = d;
+                                    best = j;
+                                    bestAtStart = ds <= de;
                                 }
                             }
                         }
-                    }
-                }
-                int created = nodes.Count;
-                nodes.Add(p);
-                if (!grid.TryGetValue((cx, cy), out List<int>? own))
-                {
-                    own = new List<int>();
-                    grid[(cx, cy)] = own;
-                }
-                own.Add(created);
-                return created;
-            }
-
-            var result = new ChainResult();
-            var edges = new List<(int A, int B)>();
-            var seen = new HashSet<(int, int)>();
-            foreach (IReadOnlyList<Vec2> line in polylines)
-            {
-                for (int i = 1; i < line.Count; i++)
-                {
-                    int a = NodeOf(line[i - 1]);
-                    int b = NodeOf(line[i]);
-                    if (a == b)
-                    {
-                        continue;
-                    }
-                    if (!seen.Add((Math.Min(a, b), Math.Max(a, b))))
-                    {
-                        result.DuplicateSegments++;
-                        continue;
-                    }
-                    edges.Add((a, b));
-                }
-            }
-
-            var incident = new List<int>[nodes.Count];
-            for (int i = 0; i < nodes.Count; i++)
-            {
-                incident[i] = new List<int>();
-            }
-            for (int e = 0; e < edges.Count; e++)
-            {
-                incident[edges[e].A].Add(e);
-                incident[edges[e].B].Add(e);
-            }
-            result.Junctions = incident.Count(list => list.Count > 2);
-
-            var used = new bool[edges.Count];
-            int Other(int edge, int node) => edges[edge].A == node ? edges[edge].B : edges[edge].A;
-
-            // Open runs: start at every node that is not a simple pass-through (ends and junctions).
-            for (int n = 0; n < nodes.Count; n++)
-            {
-                if (incident[n].Count == 2)
-                {
-                    continue;
-                }
-                foreach (int startEdge in incident[n])
-                {
-                    if (used[startEdge])
-                    {
-                        continue;
-                    }
-                    var ids = new List<int> { n };
-                    int node = n;
-                    int edge = startEdge;
-                    while (true)
-                    {
-                        used[edge] = true;
-                        node = Other(edge, node);
-                        ids.Add(node);
-                        if (incident[node].Count != 2)
+                        if (best < 0)
                         {
-                            break;
+                            continue;
                         }
-                        int next = incident[node][0] == edge ? incident[node][1] : incident[node][0];
-                        if (used[next])
+                        if (matches > 1)
                         {
-                            break;
+                            result.Junctions++;
                         }
-                        edge = next;
+                        // Orient both so that the joint is open[i]'s end and other's start.
+                        List<Vec2> mine = open[i];
+                        List<Vec2> other = open[best];
+                        if (end == 0)
+                        {
+                            mine.Reverse();
+                        }
+                        if (!bestAtStart)
+                        {
+                            other.Reverse();
+                        }
+                        mine.AddRange(other.Skip(1));
+                        open.RemoveAt(best);
+                        joined = true;
                     }
-                    bool closed = ids.Count > 3 && ids[0] == ids[ids.Count - 1];
-                    if (closed)
-                    {
-                        ids.RemoveAt(ids.Count - 1);
-                    }
-                    result.Chains.Add(MakeChain(ids.Select(i => nodes[i]).ToList(), closed, tol));
                 }
             }
 
-            // What is left are rings where every node has exactly two segments.
-            for (int e = 0; e < edges.Count; e++)
+            foreach (List<Vec2> chain in open)
             {
-                if (used[e])
+                bool closed = chain.Count >= 4 && Vec2.Distance(chain[0], chain[chain.Count - 1]) <= tol;
+                if (closed)
                 {
-                    continue;
+                    chain.RemoveAt(chain.Count - 1);
                 }
-                int start = edges[e].A;
-                var ids = new List<int> { start };
-                int node = start;
-                int edge = e;
-                while (true)
-                {
-                    used[edge] = true;
-                    node = Other(edge, node);
-                    if (node == start)
-                    {
-                        break;
-                    }
-                    ids.Add(node);
-                    int next = incident[node][0] == edge ? incident[node][1] : incident[node][0];
-                    if (used[next])
-                    {
-                        break;
-                    }
-                    edge = next;
-                }
-                bool closed = node == start && ids.Count >= 3;
-                result.Chains.Add(MakeChain(ids.Select(i => nodes[i]).ToList(), closed, tol));
+                result.Chains.Add(MakeChain(chain, closed, tol));
             }
 
             foreach (PathChain chain in result.Chains)
@@ -217,6 +173,30 @@ namespace Pnyx.SweptPath.Core
                 Classify(chain, options);
             }
             return result;
+        }
+
+        private static List<Vec2> DropRepeats(IReadOnlyList<Vec2> points, double tol)
+        {
+            var kept = new List<Vec2>(points.Count);
+            foreach (Vec2 p in points)
+            {
+                if (kept.Count == 0 || Vec2.Distance(kept[kept.Count - 1], p) > tol)
+                {
+                    kept.Add(p);
+                }
+            }
+            return kept;
+        }
+
+        /// <summary>Same text for the same piece in either direction (points rounded to the tolerance).</summary>
+        private static string Signature(List<Vec2> points, double tol)
+        {
+            IEnumerable<string> Keys(IEnumerable<Vec2> seq) =>
+                seq.Select(p => Math.Round(p.X / tol).ToString(System.Globalization.CultureInfo.InvariantCulture) + "," +
+                                Math.Round(p.Y / tol).ToString(System.Globalization.CultureInfo.InvariantCulture));
+            string forward = string.Join(";", Keys(points));
+            string backward = string.Join(";", Keys(Enumerable.Reverse(points)));
+            return string.CompareOrdinal(forward, backward) <= 0 ? forward : backward;
         }
 
         private static PathChain MakeChain(List<Vec2> points, bool closed, double tol)

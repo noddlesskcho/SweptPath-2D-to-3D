@@ -64,37 +64,72 @@ namespace Pnyx.SweptPath.Commands
             UIDocument uidoc = commandData.Application.ActiveUIDocument;
             Document doc = uidoc.Document;
 
-            // 1. Pick a line of the swept path in the DWG; its layer is the one read.
-            Reference picked;
+            // 1. Pick the swept path lines in the DWG. Only the picked lines are used.
+            IList<Reference> picks;
             try
             {
-                picked = uidoc.Selection.PickObject(ObjectType.PointOnElement, new CadPickFilter(),
-                    "Pick one line of the swept path in the linked DWG (Esc to cancel)");
+                picks = uidoc.Selection.PickObjects(ObjectType.PointOnElement, new CadPickFilter(),
+                    "Pick the swept path lines in the linked DWG, then click Finish (Esc to cancel)");
             }
             catch (Autodesk.Revit.Exceptions.OperationCanceledException)
             {
                 return Result.Cancelled;
             }
-            if (!(doc.GetElement(picked) is ImportInstance cad))
+            if (picks.Count == 0)
             {
-                Show("Please pick a line inside a linked or imported DWG.");
                 return Result.Cancelled;
             }
-            string? layer = CadLayerReader.LayerOf(doc, cad, picked);
-            if (string.IsNullOrEmpty(layer))
+            if (!(doc.GetElement(picks[0]) is ImportInstance cad))
             {
-                Show("The picked item has no CAD layer. Pick a line of the swept path itself, not the DWG's outline.");
+                Show("Please pick lines inside a linked or imported DWG.");
                 return Result.Cancelled;
             }
             string cadName = CadLayerReader.CadName(doc, cad);
 
-            // 2. Read and join the lines on that layer; closed = envelope, open = centreline.
-            // Raw copy of what Revit gives for this layer, for diagnosing how a DWG is drawn.
+            // 2. Find each picked line among the lines of its layer; closed = envelope, open = centreline.
+            // Raw copy of what Revit gives for the layers, for diagnosing how a DWG is drawn.
             var dump = new StringBuilder();
-            dump.AppendLine("# DWG: " + cadName + "  Layer: " + layer + "  (model coordinates, mm)");
-            List<List<Vec2>> pieces = CadLayerReader.ReadLayer(doc, cad, layer!, dump);
+            dump.AppendLine("# DWG: " + cadName + "  (model coordinates, mm)");
+            var layerPieces = new Dictionary<string, List<List<Vec2>>>();
+            var layers = new List<string>();
+            var picked = new List<List<Vec2>>();
+            var pickedKeys = new HashSet<(string, int)>();
+            int otherDwg = 0, noLayer = 0;
+            foreach (Reference pick in picks)
+            {
+                if (!(doc.GetElement(pick) is ImportInstance pickCad) || pickCad.Id != cad.Id)
+                {
+                    otherDwg++;
+                    continue;
+                }
+                string? pickLayer = CadLayerReader.LayerOf(doc, cad, pick);
+                if (string.IsNullOrEmpty(pickLayer) || pick.GlobalPoint == null)
+                {
+                    noLayer++;
+                    continue;
+                }
+                if (!layerPieces.TryGetValue(pickLayer!, out List<List<Vec2>>? pieces))
+                {
+                    dump.AppendLine("# Layer: " + pickLayer);
+                    pieces = CadLayerReader.ReadLayer(doc, cad, pickLayer!, dump);
+                    layerPieces[pickLayer!] = pieces;
+                    layers.Add(pickLayer!);
+                }
+                int index = PieceMatcher.Nearest(pieces, new Vec2(pick.GlobalPoint.X, pick.GlobalPoint.Y),
+                    CadLayerReader.PointCount(cad, pick), Ft(1));
+                if (index >= 0 && pickedKeys.Add((pickLayer!, index)))
+                {
+                    picked.Add(pieces[index]);
+                }
+            }
             WriteFile(PluginInfo.LastLayerDump, dump.ToString());
-            ChainResult chains = CurveChainer.Build(pieces, new ChainOptions
+            string layer = string.Join(", ", layers);
+            if (picked.Count == 0)
+            {
+                Show("None of the picked items is a line with a CAD layer. Pick the swept path lines themselves, not the DWG's outline.");
+                return Result.Cancelled;
+            }
+            ChainResult chains = CurveChainer.Build(picked, new ChainOptions
             {
                 JoinTolerance = Ft(1),
                 MinLength = Ft(300),
@@ -105,22 +140,31 @@ namespace Pnyx.SweptPath.Commands
             List<PathChain> centrelines = chains.Centrelines.ToList();
             if (envelopes.Count == 0 && centrelines.Count == 0)
             {
-                Show("No usable lines were found on layer '" + layer + "' of " + cadName + ".");
+                Show("The picked lines are too short or too small to use.");
                 return Result.Cancelled;
             }
 
             // 3. Level and sizes.
-            string sourceKey = cad.UniqueId + "|" + layer;
+            // Each path has its own key, so picking the same line again replaces only its own solid.
+            string KeyOf(PathChain chain) => cad.UniqueId + "|" + PieceMatcher.Fingerprint(chain.Points, chain.Closed);
             var model = new InputModel
             {
                 CadName = cadName,
-                Layer = layer!,
+                Layer = layer,
                 Envelopes = envelopes.Count,
                 Centrelines = centrelines.Count,
                 Ignored = chains.Ignored.Count(),
-                EarlierSolids = CountEarlier(doc, sourceKey)
+                EarlierSolids = envelopes.Concat(centrelines).Sum(c => CountEarlier(doc, KeyOf(c)))
             };
             AddNotes(model, envelopes, centrelines, chains);
+            if (otherDwg > 0)
+            {
+                model.Notes.Add(otherDwg + " pick(s) in another DWG or element ignored; pick lines of one DWG per run.");
+            }
+            if (noLayer > 0)
+            {
+                model.Notes.Add(noLayer + " pick(s) without a CAD layer ignored.");
+            }
             List<Level> levels = new FilteredElementCollector(doc).OfClass(typeof(Level)).Cast<Level>()
                 .OrderBy(l => l.ProjectElevation).ToList();
             foreach (Level level in levels)
@@ -212,7 +256,7 @@ namespace Pnyx.SweptPath.Commands
                     StackTolerance = Ft(100)
                 };
 
-                replaced = ShapeWriter.DeleteEarlier(doc, sourceKey);
+                replaced = jobs.Sum(j => ShapeWriter.DeleteEarlier(doc, KeyOf(j.Chain)));
                 ElementId material = ShapeWriter.GetOrCreateMaterial(doc);
 
                 for (int i = 0; i < jobs.Count; i++)
@@ -249,7 +293,7 @@ namespace Pnyx.SweptPath.Commands
                     string comment = "Swept path " + (envelope ? "envelope" : "centreline") +
                                      " | H " + model.HeightMm + " mm" + (envelope ? string.Empty : " | W " + model.WidthMm + " mm") +
                                      " | Level " + startLevel.Name + " | " + cadName + " | Layer " + layer;
-                    ShapeWriter.Outcome? outcome = ShapeWriter.Create(doc, triangles, material, sourceKey + "|" + i,
+                    ShapeWriter.Outcome? outcome = ShapeWriter.Create(doc, triangles, material, KeyOf(chain) + "|0",
                         "Swept Path - " + label, comment, out string? buildError);
                     if (outcome == null)
                     {
@@ -338,7 +382,7 @@ namespace Pnyx.SweptPath.Commands
                     : created.Count + (created.Count == 1 ? " solid" : " solids") + " created" +
                       (replaced > 0 ? " (" + replaced + " earlier replaced)" : string.Empty),
                 MainContent = problems.Count == 0
-                    ? "Layer '" + layer + "' from level " + startLevel.Name + ". The new solids are selected."
+                    ? "Layer " + layer + " from level " + startLevel.Name + ". The new solids are selected."
                     : string.Join("\n\n", problems),
                 FooterText = "Report: " + PluginInfo.LastRunReport,
                 MainIcon = problems.Count == 0 ? TaskDialogIcon.TaskDialogIconNone : TaskDialogIcon.TaskDialogIconWarning
@@ -373,7 +417,7 @@ namespace Pnyx.SweptPath.Commands
             }
             if (chains.Junctions > 0)
             {
-                model.Notes.Add(chains.Junctions + " point(s) where three or more lines meet; lines are split there.");
+                model.Notes.Add(chains.Junctions + " point(s) where three or more picked lines meet; joined to the nearest.");
             }
         }
 

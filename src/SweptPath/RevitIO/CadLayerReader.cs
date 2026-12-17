@@ -19,6 +19,15 @@ namespace Pnyx.SweptPath.RevitIO
             return (doc.GetElement(geometry.GraphicsStyleId) as GraphicsStyle)?.GraphicsStyleCategory?.Name;
         }
 
+        /// <summary>Number of points of the picked CAD object (to tell overlapping lines apart), or -1 when unknown.</summary>
+        public static int PointCount(ImportInstance cad, Reference picked) =>
+            cad.GetGeometryObjectFromReference(picked) switch
+            {
+                PolyLine poly => poly.NumberOfCoordinates,
+                Curve curve when curve.IsBound => curve.Tessellate().Count,
+                _ => -1
+            };
+
         /// <summary>DWG file name as shown in Revit (the CAD link type name).</summary>
         public static string CadName(Document doc, ImportInstance cad) =>
             doc.GetElement(cad.GetTypeId())?.Name ?? cad.Name;

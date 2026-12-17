@@ -11,6 +11,7 @@
 
   <ItemGroup>
     <Compile Include="..\..\src\SweptPath\Core\*.cs" Link="Core\%(Filename)%(Extension)" />
+    <None Include="Data\**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>
