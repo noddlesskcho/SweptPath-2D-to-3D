@@ -117,11 +117,11 @@ namespace Pnyx.SweptPath.UI
             SourceText.Text = "DWG: " + model.CadName + "\nLayer: " + model.Layer;
 
             var counts = new List<string>();
-            counts.Add(Count(model.Envelopes, "envelope (closed outline)", "envelopes (closed outlines)"));
+            counts.Add(Count(model.Envelopes, "outline (closed line)", "outlines (closed lines)"));
             counts.Add(Count(model.Centrelines, "centreline (open line)", "centrelines (open lines)"));
             if (model.Ignored > 0)
             {
-                counts.Add(Count(model.Ignored, "small piece ignored", "small pieces ignored"));
+                counts.Add(Count(model.Ignored, "line too small, left out", "lines too small, left out"));
             }
             CountsText.Text = string.Join("\n", counts);
             if (model.Notes.Count > 0)
@@ -150,7 +150,7 @@ namespace Pnyx.SweptPath.UI
 
             if (model.EarlierSolids > 0)
             {
-                ReplaceText.Text = Count(model.EarlierSolids, "solid", "solids") + " made earlier from these lines will be replaced.";
+                ReplaceText.Text = Count(model.EarlierSolids, "swept path", "swept paths") + " made earlier from these lines will be replaced.";
                 ReplaceText.Visibility = Visibility.Visible;
             }
         }

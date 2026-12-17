@@ -18,15 +18,18 @@ namespace Pnyx.SweptPath.RevitIO
 
         public sealed class Outcome
         {
-            public Outcome(DirectShape shape, bool solid)
+            public Outcome(DirectShape shape, bool solid, string? solidProblem)
             {
                 Shape = shape;
                 IsSolid = solid;
+                SolidProblem = solidProblem;
             }
 
             public DirectShape Shape { get; }
             /// <summary>False when Revit could only build a mesh (not a closed solid).</summary>
             public bool IsSolid { get; }
+            /// <summary>Why Revit would not make a solid (its own words), when <see cref="IsSolid"/> is false.</summary>
+            public string? SolidProblem { get; }
         }
 
         /// <summary>Deletes the solids made earlier from the same DWG link and layer. Returns how many.</summary>
@@ -75,18 +78,21 @@ namespace Pnyx.SweptPath.RevitIO
         {
             error = null;
             var faces = new List<List<XYZ>>(triangles.Count);
+            int skipped = 0;
             foreach ((Vec3 a, Vec3 b, Vec3 c) in triangles)
             {
                 XYZ pa = ToXyz(a), pb = ToXyz(b), pc = ToXyz(c);
                 if (pa.DistanceTo(pb) < MinEdge || pb.DistanceTo(pc) < MinEdge || pc.DistanceTo(pa) < MinEdge ||
                     (pb - pa).CrossProduct(pc - pa).GetLength() < MinEdge * MinEdge)
                 {
+                    skipped++;
                     continue;
                 }
                 faces.Add(new List<XYZ> { pa, pb, pc });
             }
 
             TessellatedShapeBuilderResult? result = null;
+            string? solidProblem = null;
             foreach ((TessellatedShapeBuilderTarget target, TessellatedShapeBuilderFallback fallback) in new[]
             {
                 (TessellatedShapeBuilderTarget.Solid, TessellatedShapeBuilderFallback.Mesh),
@@ -104,6 +110,10 @@ namespace Pnyx.SweptPath.RevitIO
                     builder.CloseConnectedFaceSet();
                     builder.Build();
                     result = builder.GetBuildResult();
+                    if (target == TessellatedShapeBuilderTarget.Solid && result.Outcome != TessellatedShapeBuilderOutcome.Solid)
+                    {
+                        solidProblem = IssuesOf(result);
+                    }
                     if (result.Outcome != TessellatedShapeBuilderOutcome.Nothing)
                     {
                         break;
@@ -112,6 +122,10 @@ namespace Pnyx.SweptPath.RevitIO
                 catch (Autodesk.Revit.Exceptions.ApplicationException ex)
                 {
                     error = ex.Message;
+                    if (target == TessellatedShapeBuilderTarget.Solid)
+                    {
+                        solidProblem = ex.Message;
+                    }
                     result = null;
                 }
             }
@@ -148,7 +162,26 @@ namespace Pnyx.SweptPath.RevitIO
             {
                 comments.Set(comment);
             }
-            return new Outcome(shape, result.Outcome == TessellatedShapeBuilderOutcome.Solid);
+            bool solid = result.Outcome == TessellatedShapeBuilderOutcome.Solid;
+            if (!solid && skipped > 0)
+            {
+                solidProblem = (solidProblem ?? "no reason given") + "; " + skipped + " very small triangles were left out";
+            }
+            return new Outcome(shape, solid, solid ? null : solidProblem ?? "no reason given");
+        }
+
+        /// <summary>Revit's own description of what was wrong with the faces, or null when it gives none.</summary>
+        private static string? IssuesOf(TessellatedShapeBuilderResult result)
+        {
+            var issues = new List<string>();
+            for (int set = 0; set < result.GetNumberOfFaceSets(); set++)
+            {
+                foreach (TessellatedBuildIssue issue in result.GetIssuesForFaceSet(set))
+                {
+                    issues.Add(issue.GetIssueDescription() + " (" + issue.NumberEncountered + " times)");
+                }
+            }
+            return issues.Count == 0 ? null : string.Join("; ", issues.Distinct());
         }
 
         private static XYZ ToXyz(Vec3 v) => new XYZ(v.X, v.Y, v.Z);

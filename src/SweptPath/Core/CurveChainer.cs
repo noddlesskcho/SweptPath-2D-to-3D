@@ -216,26 +216,26 @@ namespace Pnyx.SweptPath.Core
                 if (chain.Area < options.MinArea)
                 {
                     chain.Kind = ChainKind.Ignored;
-                    chain.Note = "Closed outline too small";
+                    chain.Note = "Too small to use";
                     return;
                 }
                 chain.Kind = ChainKind.Envelope;
                 if (Polygon.SelfIntersects(chain.Points))
                 {
-                    chain.Note = "Outline crosses itself; check the CAD";
+                    chain.Note = "The line crosses itself. Check the drawing";
                 }
                 return;
             }
             if (chain.Length < options.MinLength)
             {
                 chain.Kind = ChainKind.Ignored;
-                chain.Note = "Line too short";
+                chain.Note = "Too short to use";
                 return;
             }
             chain.Kind = ChainKind.Centreline;
             if (chain.EndGap <= options.NearlyClosedGap)
             {
-                chain.Note = "Nearly closed; treated as centreline";
+                chain.Note = "Almost closed but has a gap, so it is treated as a centreline";
             }
         }
 

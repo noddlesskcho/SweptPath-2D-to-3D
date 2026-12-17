@@ -60,11 +60,11 @@
                 <StackPanel>
                     <TextBlock Text="How to use" Style="{StaticResource Text.Heading}" Margin="0,0,0,8" />
                     <TextBlock Style="{StaticResource Step}" Text="1.  Link the swept path DWG to the level the path starts on, and make sure the floors and ramps (in this model or in Revit links) are loaded." />
-                    <TextBlock Style="{StaticResource Step}" Text="2.  Click Pnyx Tools › Vehicle › Swept Path 2D to 3D and pick one line of the swept path in the DWG. Every line on that layer is read." />
-                    <TextBlock Style="{StaticResource Step}" Text="3.  Closed outlines become envelopes, open lines become centrelines. Check the level, enter the vehicle height (and the width for centrelines), then click Create." />
-                    <TextBlock Style="{StaticResource Step}" Text="4.  The solids sit on the floor or ramp and rise by the vehicle height, measured straight up. Running it again on the same layer replaces them." />
+                    <TextBlock Style="{StaticResource Step}" Text="2.  Click Pnyx Tools › Vehicle › Swept Path 2D to 3D, then click the swept path lines in the DWG. Each picked line turns orange (outline) or blue (centreline). Click it again to remove it. Press Esc when done." />
+                    <TextBlock Style="{StaticResource Step}" Text="3.  Check the level, enter the vehicle height (and the width for centrelines), then click Create." />
+                    <TextBlock Style="{StaticResource Step}" Text="4.  The solids sit on the floor or ramp and rise by the vehicle height, measured straight up. Picking the same line again later replaces its old swept path." />
                     <TextBlock Style="{StaticResource Text.Muted}" TextWrapping="Wrap" Margin="0,4,0,0"
-                               Text="The solids are Generic Models with the material 'Pnyx Swept Path'. Comments record the DWG, layer, size and level. Where no floor is found under part of the path the height is carried across and the result says so. One undoable step (Ctrl+Z)." />
+                               Text="The solids are Generic Models with the material 'Pnyx Swept Path'. Comments record the DWG, layer, size and level. Where no floor is found under part of the path, that part gets the height of the part next to it. One undoable step (Ctrl+Z)." />
                 </StackPanel>
             </Border>
 

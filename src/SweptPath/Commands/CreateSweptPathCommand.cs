@@ -53,6 +53,9 @@ namespace Pnyx.SweptPath.Commands
         /// <summary>Above this many floor samples, ask before running (each sample is one ray).</summary>
         private const int LargeSampleCount = 60000;
 
+        /// <summary>Points without floor up to this share are only written to the report, not shown.</summary>
+        private const double NoFloorWarnShare = 0.02;
+
         private sealed class CadPickFilter : ISelectionFilter
         {
             public bool AllowElement(Element elem) => elem is ImportInstance;
@@ -64,71 +67,98 @@ namespace Pnyx.SweptPath.Commands
             UIDocument uidoc = commandData.Application.ActiveUIDocument;
             Document doc = uidoc.Document;
 
-            // 1. Pick the swept path lines in the DWG. Only the picked lines are used.
-            IList<Reference> picks;
-            try
-            {
-                picks = uidoc.Selection.PickObjects(ObjectType.PointOnElement, new CadPickFilter(),
-                    "Pick the swept path lines in the linked DWG, then click Finish (Esc to cancel)");
-            }
-            catch (Autodesk.Revit.Exceptions.OperationCanceledException)
-            {
-                return Result.Cancelled;
-            }
-            if (picks.Count == 0)
-            {
-                return Result.Cancelled;
-            }
-            if (!(doc.GetElement(picks[0]) is ImportInstance cad))
-            {
-                Show("Please pick lines inside a linked or imported DWG.");
-                return Result.Cancelled;
-            }
-            string cadName = CadLayerReader.CadName(doc, cad);
-
-            // 2. Find each picked line among the lines of its layer; closed = envelope, open = centreline.
-            // Raw copy of what Revit gives for the layers, for diagnosing how a DWG is drawn.
+            // 1. Pick the swept path lines one by one. Each picked line is drawn in colour (orange = outline,
+            //    blue = centreline); picking it again removes it; Esc finishes. Only the picked lines are used.
+            ImportInstance? cad = null;
+            string cadName = string.Empty;
             var dump = new StringBuilder();
-            dump.AppendLine("# DWG: " + cadName + "  (model coordinates, mm)");
             var layerPieces = new Dictionary<string, List<List<Vec2>>>();
             var layers = new List<string>();
-            var picked = new List<List<Vec2>>();
-            var pickedKeys = new HashSet<(string, int)>();
-            int otherDwg = 0, noLayer = 0;
-            foreach (Reference pick in picks)
+            var pickedByKey = new Dictionary<(string, int), List<Vec2>>();
+            int outlinesPicked = 0, centrelinesPicked = 0, otherDwg = 0, noLayer = 0;
+            using (var pickGroup = new TransactionGroup(doc, "Swept Path 2D to 3D - picking"))
             {
-                if (!(doc.GetElement(pick) is ImportInstance pickCad) || pickCad.Id != cad.Id)
+                pickGroup.Start();
+                try
                 {
-                    otherDwg++;
-                    continue;
+                    var highlighter = new PickHighlighter(doc);
+                    while (true)
+                    {
+                        string prompt = pickedByKey.Count == 0
+                            ? "Click a swept path line. Press Esc when done."
+                            : Count(pickedByKey.Count, "line", "lines") + " picked (" + outlinesPicked + " outline, " +
+                              centrelinesPicked + " centreline). Click another line, click a picked line again to remove it, or press Esc when done.";
+                        Reference pick;
+                        try
+                        {
+                            pick = uidoc.Selection.PickObject(ObjectType.PointOnElement, new CadPickFilter(), prompt);
+                        }
+                        catch (Autodesk.Revit.Exceptions.OperationCanceledException)
+                        {
+                            break;
+                        }
+                        if (!(doc.GetElement(pick) is ImportInstance pickCad) || (cad != null && pickCad.Id != cad.Id))
+                        {
+                            otherDwg++;
+                            continue;
+                        }
+                        if (cad == null)
+                        {
+                            cad = pickCad;
+                            cadName = CadLayerReader.CadName(doc, cad);
+                            dump.AppendLine("# DWG: " + cadName + "  (model coordinates, mm)");
+                        }
+                        string? pickLayer = CadLayerReader.LayerOf(doc, cad, pick);
+                        if (string.IsNullOrEmpty(pickLayer) || pick.GlobalPoint == null)
+                        {
+                            noLayer++;
+                            continue;
+                        }
+                        if (!layerPieces.TryGetValue(pickLayer!, out List<List<Vec2>>? pieces))
+                        {
+                            dump.AppendLine("# Layer: " + pickLayer);
+                            pieces = CadLayerReader.ReadLayer(doc, cad, pickLayer!, dump);
+                            layerPieces[pickLayer!] = pieces;
+                            layers.Add(pickLayer!);
+                        }
+                        int index = PieceMatcher.Nearest(pieces, new Vec2(pick.GlobalPoint.X, pick.GlobalPoint.Y),
+                            CadLayerReader.PointCount(cad, pick), Ft(1));
+                        if (index < 0)
+                        {
+                            continue;
+                        }
+                        List<Vec2> piece = pieces[index];
+                        bool closed = piece.Count >= 4 && Vec2.Distance(piece[0], piece[piece.Count - 1]) <= Ft(1);
+                        var key = (pickLayer!, index);
+                        string drawKey = pickLayer + "|" + index;
+                        if (pickedByKey.Remove(key))
+                        {
+                            highlighter.Remove(drawKey);
+                            if (closed) outlinesPicked--; else centrelinesPicked--;
+                        }
+                        else
+                        {
+                            pickedByKey[key] = piece;
+                            highlighter.Add(drawKey, piece, closed, pick.GlobalPoint.Z);
+                            if (closed) outlinesPicked++; else centrelinesPicked++;
+                        }
+                        uidoc.RefreshActiveView();
+                    }
                 }
-                string? pickLayer = CadLayerReader.LayerOf(doc, cad, pick);
-                if (string.IsNullOrEmpty(pickLayer) || pick.GlobalPoint == null)
+                finally
                 {
-                    noLayer++;
-                    continue;
-                }
-                if (!layerPieces.TryGetValue(pickLayer!, out List<List<Vec2>>? pieces))
-                {
-                    dump.AppendLine("# Layer: " + pickLayer);
-                    pieces = CadLayerReader.ReadLayer(doc, cad, pickLayer!, dump);
-                    layerPieces[pickLayer!] = pieces;
-                    layers.Add(pickLayer!);
-                }
-                int index = PieceMatcher.Nearest(pieces, new Vec2(pick.GlobalPoint.X, pick.GlobalPoint.Y),
-                    CadLayerReader.PointCount(cad, pick), Ft(1));
-                if (index >= 0 && pickedKeys.Add((pickLayer!, index)))
-                {
-                    picked.Add(pieces[index]);
+                    // The coloured copies were only for picking: take them all away again.
+                    pickGroup.RollBack();
                 }
             }
-            WriteFile(PluginInfo.LastLayerDump, dump.ToString());
-            string layer = string.Join(", ", layers);
-            if (picked.Count == 0)
+            if (cad == null || pickedByKey.Count == 0)
             {
-                Show("None of the picked items is a line with a CAD layer. Pick the swept path lines themselves, not the DWG's outline.");
                 return Result.Cancelled;
             }
+            List<List<Vec2>> picked = pickedByKey.Values.ToList();
+
+            WriteFile(PluginInfo.LastLayerDump, dump.ToString());
+            string layer = string.Join(", ", layers);
             ChainResult chains = CurveChainer.Build(picked, new ChainOptions
             {
                 JoinTolerance = Ft(1),
@@ -140,7 +170,7 @@ namespace Pnyx.SweptPath.Commands
             List<PathChain> centrelines = chains.Centrelines.ToList();
             if (envelopes.Count == 0 && centrelines.Count == 0)
             {
-                Show("The picked lines are too short or too small to use.");
+                Show("The picked lines are too short or too small to make a swept path.");
                 return Result.Cancelled;
             }
 
@@ -159,11 +189,11 @@ namespace Pnyx.SweptPath.Commands
             AddNotes(model, envelopes, centrelines, chains);
             if (otherDwg > 0)
             {
-                model.Notes.Add(otherDwg + " pick(s) in another DWG or element ignored; pick lines of one DWG per run.");
+                model.Notes.Add(Count(otherDwg, "click was", "clicks were") + " on another DWG and left out. Use one DWG per run.");
             }
             if (noLayer > 0)
             {
-                model.Notes.Add(noLayer + " pick(s) without a CAD layer ignored.");
+                model.Notes.Add(Count(noLayer, "click was", "clicks were") + " not on a line and left out.");
             }
             List<Level> levels = new FilteredElementCollector(doc).OfClass(typeof(Level)).Cast<Level>()
                 .OrderBy(l => l.ProjectElevation).ToList();
@@ -189,7 +219,7 @@ namespace Pnyx.SweptPath.Commands
             var jobs = new List<(PathChain Chain, string Label, PlanMesh Mesh)>();
             for (int i = 0; i < envelopes.Count; i++)
             {
-                jobs.Add((envelopes[i], "Envelope " + (i + 1), PlanMesher.Envelope(envelopes[i].Points, spacing)));
+                jobs.Add((envelopes[i], "Outline " + (i + 1), PlanMesher.Envelope(envelopes[i].Points, spacing)));
             }
             for (int i = 0; i < centrelines.Count; i++)
             {
@@ -200,8 +230,8 @@ namespace Pnyx.SweptPath.Commands
             {
                 var ask = new TaskDialog(PluginInfo.ProductName)
                 {
-                    MainInstruction = "This needs " + samples.ToString("N0", CultureInfo.InvariantCulture) + " floor samples",
-                    MainContent = "It may take several minutes. A larger point spacing is faster. Continue?",
+                    MainInstruction = "This will take a while (" + samples.ToString("N0", CultureInfo.InvariantCulture) + " points to check)",
+                    MainContent = "A bigger point spacing is faster. Continue?",
                     CommonButtons = TaskDialogCommonButtons.Yes | TaskDialogCommonButtons.No
                 };
                 if (ask.Show() != TaskDialogResult.Yes)
@@ -282,7 +312,7 @@ namespace Pnyx.SweptPath.Commands
                     HeightResult heights = HeightResolver.Resolve(mesh, candidates, heightOptions);
                     if (!heights.Found)
                     {
-                        string text = label + ": no floor or ramp found within 1.5 m of level " + startLevel.Name + " under it. Not created.";
+                        string text = label + ": no floor or ramp found near level " + startLevel.Name + " under it, so it was not made. Check the level, and that linked models are loaded.";
                         problems.Add(text);
                         report.AppendLine(text);
                         continue;
@@ -290,14 +320,14 @@ namespace Pnyx.SweptPath.Commands
 
                     List<(Vec3 A, Vec3 B, Vec3 C)> triangles = SolidMesher.Build(mesh, heights.Z, height);
                     bool envelope = chain.Kind == ChainKind.Envelope;
-                    string comment = "Swept path " + (envelope ? "envelope" : "centreline") +
+                    string comment = "Swept path " + (envelope ? "outline" : "centreline") +
                                      " | H " + model.HeightMm + " mm" + (envelope ? string.Empty : " | W " + model.WidthMm + " mm") +
                                      " | Level " + startLevel.Name + " | " + cadName + " | Layer " + layer;
                     ShapeWriter.Outcome? outcome = ShapeWriter.Create(doc, triangles, material, KeyOf(chain) + "|0",
                         "Swept Path - " + label, comment, out string? buildError);
                     if (outcome == null)
                     {
-                        string text = label + ": Revit could not build the shape (" + buildError + "). Not created." +
+                        string text = label + ": Revit could not make this shape, so it was not made. Reason from Revit: " + buildError + "." +
                                       (chain.Note != null ? " " + chain.Note + "." : string.Empty);
                         problems.Add(text);
                         report.AppendLine(text + "  [" + mesh.Vertices.Count + " points, " + triangles.Count + " triangles]");
@@ -307,19 +337,35 @@ namespace Pnyx.SweptPath.Commands
                     created.Add(outcome.Shape.Id);
 
                     double filledShare = heights.FilledCount / (double)mesh.Vertices.Count;
+                    string percent = (filledShare * 100).ToString("0.#", CultureInfo.InvariantCulture) + "%";
                     double minZ = heights.Z.Min(), maxZ = heights.Z.Max();
-                    report.AppendLine(label + ": " + mesh.Vertices.Count + " points, floor from " +
+                    report.AppendLine(label + ": " + Count(mesh.Vertices.Count, "point", "points") + ", floor from " +
                                       Mm(minZ - startLevel.ProjectElevation) + " to " + Mm(maxZ - startLevel.ProjectElevation) +
-                                      " mm relative to " + startLevel.Name + (outcome.IsSolid ? ", solid" : ", mesh only") +
-                                      (heights.FilledCount > 0 ? ", " + heights.FilledCount + " points without floor" : string.Empty));
-                    if (heights.FilledCount > 0)
-                    {
-                        problems.Add(label + ": no floor under " + (filledShare * 100).ToString("0.#", CultureInfo.InvariantCulture) +
-                                     "% of it (opening, edge of slab, or a floor not loaded). Height carried across there.");
-                    }
+                                      " mm above " + startLevel.Name + (outcome.IsSolid ? ", made as a solid" : ", made as a surface shape"));
                     if (!outcome.IsSolid)
                     {
-                        problems.Add(label + ": created as a mesh, not a closed solid (the outline may cross itself).");
+                        report.AppendLine(label + ": Revit could not make it a solid. Reason from Revit: " + outcome.SolidProblem +
+                                          ". Made as a surface shape instead.");
+                        problems.Add(label + ": made as a surface shape, not a solid. It looks the same and exports to IFC the same, " +
+                                     "but Revit cannot calculate its volume.");
+                    }
+                    if (heights.FilledCount > 0)
+                    {
+                        report.AppendLine(label + ": no floor found at " + heights.FilledCount.ToString("N0", CultureInfo.InvariantCulture) +
+                                          " of " + mesh.Vertices.Count.ToString("N0", CultureInfo.InvariantCulture) + " points (" + percent +
+                                          "). Used the height of the point next to it. Points (X, Y in mm):");
+                        for (int k = 0; k < mesh.Vertices.Count; k++)
+                        {
+                            if (heights.Filled[k])
+                            {
+                                report.AppendLine("    " + Mm(mesh.Vertices[k].X) + ", " + Mm(mesh.Vertices[k].Y));
+                            }
+                        }
+                        if (filledShare > NoFloorWarnShare)
+                        {
+                            problems.Add(label + ": no floor or ramp found under part of the path (" + percent + "). That part was given " +
+                                         "the same height as the part next to it. Check for openings, slab edges, or linked models that are not loaded.");
+                        }
                     }
                     WriteReport(report.ToString());
                 }
@@ -364,9 +410,9 @@ namespace Pnyx.SweptPath.Commands
 
             if (cancelled)
             {
-                report.AppendLine("Cancelled by the user; nothing was changed.");
+                report.AppendLine("Stopped by the user. Nothing was changed.");
                 WriteReport(report.ToString());
-                Show("Cancelled. Nothing was changed in the model.");
+                Show("Stopped. Nothing was changed in the model.");
                 return Result.Cancelled;
             }
             WriteReport(report.ToString());
@@ -378,12 +424,13 @@ namespace Pnyx.SweptPath.Commands
             var summary = new TaskDialog(PluginInfo.ProductName)
             {
                 MainInstruction = created.Count == 0
-                    ? "No solids were created"
-                    : created.Count + (created.Count == 1 ? " solid" : " solids") + " created" +
-                      (replaced > 0 ? " (" + replaced + " earlier replaced)" : string.Empty),
+                    ? "No swept path was made"
+                    : Count(created.Count, "swept path", "swept paths") + " made" +
+                      (replaced > 0 ? " (" + Count(replaced, "old one", "old ones") + " replaced)" : string.Empty),
                 MainContent = problems.Count == 0
-                    ? "Layer " + layer + " from level " + startLevel.Name + ". The new solids are selected."
-                    : string.Join("\n\n", problems),
+                    ? (created.Count == 1 ? "It is" : "They are") + " selected in the model."
+                    : (created.Count > 0 ? (created.Count == 1 ? "It is" : "They are") + " selected in the model.\n\n" : string.Empty) +
+                      string.Join("\n\n", problems),
                 FooterText = "Report: " + PluginInfo.LastRunReport,
                 MainIcon = problems.Count == 0 ? TaskDialogIcon.TaskDialogIconNone : TaskDialogIcon.TaskDialogIconWarning
             };
@@ -405,7 +452,7 @@ namespace Pnyx.SweptPath.Commands
             {
                 if (envelopes[i].Note != null)
                 {
-                    model.Notes.Add("Envelope " + (i + 1) + ": " + envelopes[i].Note);
+                    model.Notes.Add("Outline " + (i + 1) + ": " + envelopes[i].Note);
                 }
             }
             for (int i = 0; i < centrelines.Count; i++)
@@ -417,7 +464,7 @@ namespace Pnyx.SweptPath.Commands
             }
             if (chains.Junctions > 0)
             {
-                model.Notes.Add(chains.Junctions + " point(s) where three or more picked lines meet; joined to the nearest.");
+                model.Notes.Add(Count(chains.Junctions, "place where", "places where") + " three or more picked lines meet. Joined to the nearest line.");
             }
         }
 
@@ -439,6 +486,9 @@ namespace Pnyx.SweptPath.Commands
                 // report is optional
             }
         }
+
+        private static string Count(int n, string one, string many) =>
+            n.ToString("N0", CultureInfo.InvariantCulture) + " " + (n == 1 ? one : many);
 
         private static void Show(string text) => TaskDialog.Show(PluginInfo.ProductName, text);
     }

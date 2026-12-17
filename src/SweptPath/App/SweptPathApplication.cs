@@ -65,10 +65,10 @@ namespace Pnyx.SweptPath
                     ToolTip = "Turn a vehicle swept path drawn in a linked DWG into 3D solids that sit on the floors and ramps " +
                               "and follow their slope.",
                     LongDescription =
-                        "Pick one line of the swept path in the linked DWG. Every line on that layer is read: closed outlines " +
-                        "become envelopes (you give the vehicle height), open lines become centrelines (you give width and " +
-                        "height). Floors and ramps in this model and in loaded Revit links are found automatically, starting " +
-                        "from the DWG's level. Running it again on the same layer replaces the earlier solids." +
+                        "Click the swept path lines in the linked DWG one by one; each picked line turns orange (outline) or " +
+                        "blue (centreline). Press Esc when done. Outlines need the vehicle height; centrelines also need the " +
+                        "width. Floors and ramps in this model and in loaded Revit links are found automatically, starting " +
+                        "from the DWG's level. Picking the same line again later replaces its old swept path." +
                         Environment.NewLine + Environment.NewLine + "Version " + PluginInfo.Version +
                         (PluginInfo.BuildDate == null ? string.Empty : " (built " + PluginInfo.BuildDate + ")"),
                     AvailabilityClassName = typeof(Commands.ProjectAvailability).FullName,
