@@ -172,13 +172,33 @@ namespace Pnyx.SweptPath.Commands
 
             var created = new List<ElementId>();
             var problems = new List<string>();
-            int replaced;
+            int replaced = 0;
+            bool cancelled = false;
+            WriteReport(report.ToString());
+
+            // Rays only need the floors near the path: a section box keeps Revit from testing the rest.
+            double rayTop = startLevel.ProjectElevation + Ft(30000);
+            var box = new BoundingBoxXYZ
+            {
+                Min = new XYZ(jobs.Min(j => j.Mesh.Vertices.Min(v => v.X)) - Ft(2000),
+                              jobs.Min(j => j.Mesh.Vertices.Min(v => v.Y)) - Ft(2000),
+                              startLevel.ProjectElevation - Ft(15000)),
+                Max = new XYZ(jobs.Max(j => j.Mesh.Vertices.Max(v => v.X)) + Ft(2000),
+                              jobs.Max(j => j.Mesh.Vertices.Max(v => v.Y)) + Ft(2000),
+                              rayTop + Ft(1000))
+            };
+
+            var progress = new ProgressWindow(commandData.Application.MainWindowHandle, samples);
+            progress.Show();
             using (var transaction = new Transaction(doc, "Swept Path 2D to 3D"))
             {
+              try
+              {
                 transaction.Start();
-                View3D view = FloorSampler.CreateView(doc);
+                progress.Update("Preparing the floor search…");
+                View3D view = FloorSampler.CreateView(doc, box);
                 doc.Regenerate();
-                var sampler = new FloorSampler(doc, view, startLevel.ProjectElevation + Ft(30000));
+                var sampler = new FloorSampler(doc, view, rayTop);
                 var heightOptions = new HeightOptions
                 {
                     StartElevation = startLevel.ProjectElevation,
@@ -194,7 +214,23 @@ namespace Pnyx.SweptPath.Commands
                 for (int i = 0; i < jobs.Count; i++)
                 {
                     (PathChain chain, string label, PlanMesh mesh) = jobs[i];
-                    var candidates = mesh.Vertices.Select(sampler.Sample).ToList();
+                    string task = label + " (" + (i + 1) + " of " + jobs.Count + "): finding floors";
+                    var candidates = new List<IReadOnlyList<double>>(mesh.Vertices.Count);
+                    foreach (Vec2 vertex in mesh.Vertices)
+                    {
+                        candidates.Add(sampler.Sample(vertex));
+                        progress.Step(task);
+                        if (progress.Cancelled)
+                        {
+                            break;
+                        }
+                    }
+                    if (progress.Cancelled)
+                    {
+                        cancelled = true;
+                        break;
+                    }
+                    progress.Update(label + " (" + (i + 1) + " of " + jobs.Count + "): building the solid");
                     HeightResult heights = HeightResolver.Resolve(mesh, candidates, heightOptions);
                     if (!heights.Found)
                     {
@@ -210,12 +246,14 @@ namespace Pnyx.SweptPath.Commands
                                      " | H " + model.HeightMm + " mm" + (envelope ? string.Empty : " | W " + model.WidthMm + " mm") +
                                      " | Level " + startLevel.Name + " | " + cadName + " | Layer " + layer;
                     ShapeWriter.Outcome? outcome = ShapeWriter.Create(doc, triangles, material, sourceKey + "|" + i,
-                        "Swept Path - " + label, comment);
+                        "Swept Path - " + label, comment, out string? buildError);
                     if (outcome == null)
                     {
-                        string text = label + ": Revit could not build the shape. Not created.";
+                        string text = label + ": Revit could not build the shape (" + buildError + "). Not created." +
+                                      (chain.Note != null ? " " + chain.Note + "." : string.Empty);
                         problems.Add(text);
-                        report.AppendLine(text);
+                        report.AppendLine(text + "  [" + mesh.Vertices.Count + " points, " + triangles.Count + " triangles]");
+                        WriteReport(report.ToString());
                         continue;
                     }
                     created.Add(outcome.Shape.Id);
@@ -235,6 +273,7 @@ namespace Pnyx.SweptPath.Commands
                     {
                         problems.Add(label + ": created as a mesh, not a closed solid (the outline may cross itself).");
                     }
+                    WriteReport(report.ToString());
                 }
 
                 doc.Delete(view.Id);
@@ -243,7 +282,7 @@ namespace Pnyx.SweptPath.Commands
                     report.AppendLine("Faces that could not be checked for direction: " + sampler.UnreadableFaces);
                 }
 
-                if (created.Count == 0)
+                if (created.Count == 0 || cancelled)
                 {
                     transaction.RollBack();
                 }
@@ -251,8 +290,37 @@ namespace Pnyx.SweptPath.Commands
                 {
                     transaction.Commit();
                 }
+              }
+              catch (Exception ex)
+              {
+                if (transaction.HasStarted() && !transaction.HasEnded())
+                {
+                    transaction.RollBack();
+                }
+                progress.Close();
+                report.AppendLine();
+                report.AppendLine("FAILED: " + ex);
+                WriteReport(report.ToString());
+                var failed = new TaskDialog(PluginInfo.ProductName)
+                {
+                    MainInstruction = "The swept path could not be created",
+                    MainContent = ex.Message + "\n\nNothing was changed in the model.",
+                    FooterText = "Details: " + PluginInfo.LastRunReport,
+                    MainIcon = TaskDialogIcon.TaskDialogIconWarning
+                };
+                failed.Show();
+                return Result.Cancelled;
+              }
             }
+            progress.Close();
 
+            if (cancelled)
+            {
+                report.AppendLine("Cancelled by the user; nothing was changed.");
+                WriteReport(report.ToString());
+                Show("Cancelled. Nothing was changed in the model.");
+                return Result.Cancelled;
+            }
             WriteReport(report.ToString());
             if (created.Count > 0)
             {

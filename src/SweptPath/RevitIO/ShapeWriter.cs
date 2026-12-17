@@ -65,29 +65,59 @@ namespace Pnyx.SweptPath.RevitIO
             return id;
         }
 
+        /// <summary>
+        /// Builds the shape: first as a closed solid (falling back to a mesh), and if Revit's builder fails on that
+        /// (it throws "An internal error has occurred" on some degenerate input), again as a plain mesh.
+        /// Returns null with <paramref name="error"/> set when neither works.
+        /// </summary>
         public static Outcome? Create(Document doc, List<(Vec3 A, Vec3 B, Vec3 C)> triangles, ElementId materialId,
-            string dataId, string name, string comment)
+            string dataId, string name, string comment, out string? error)
         {
-            var builder = new TessellatedShapeBuilder
-            {
-                Target = TessellatedShapeBuilderTarget.Solid,
-                Fallback = TessellatedShapeBuilderFallback.Mesh
-            };
-            builder.OpenConnectedFaceSet(true);
+            error = null;
+            var faces = new List<List<XYZ>>(triangles.Count);
             foreach ((Vec3 a, Vec3 b, Vec3 c) in triangles)
             {
                 XYZ pa = ToXyz(a), pb = ToXyz(b), pc = ToXyz(c);
-                if (pa.DistanceTo(pb) < MinEdge || pb.DistanceTo(pc) < MinEdge || pc.DistanceTo(pa) < MinEdge)
+                if (pa.DistanceTo(pb) < MinEdge || pb.DistanceTo(pc) < MinEdge || pc.DistanceTo(pa) < MinEdge ||
+                    (pb - pa).CrossProduct(pc - pa).GetLength() < MinEdge * MinEdge)
                 {
                     continue;
                 }
-                builder.AddFace(new TessellatedFace(new List<XYZ> { pa, pb, pc }, materialId));
+                faces.Add(new List<XYZ> { pa, pb, pc });
             }
-            builder.CloseConnectedFaceSet();
-            builder.Build();
-            TessellatedShapeBuilderResult result = builder.GetBuildResult();
-            if (result.Outcome == TessellatedShapeBuilderOutcome.Nothing)
+
+            TessellatedShapeBuilderResult? result = null;
+            foreach ((TessellatedShapeBuilderTarget target, TessellatedShapeBuilderFallback fallback) in new[]
             {
+                (TessellatedShapeBuilderTarget.Solid, TessellatedShapeBuilderFallback.Mesh),
+                (TessellatedShapeBuilderTarget.Mesh, TessellatedShapeBuilderFallback.Salvage)
+            })
+            {
+                try
+                {
+                    var builder = new TessellatedShapeBuilder { Target = target, Fallback = fallback };
+                    builder.OpenConnectedFaceSet(target == TessellatedShapeBuilderTarget.Solid);
+                    foreach (List<XYZ> face in faces)
+                    {
+                        builder.AddFace(new TessellatedFace(face, materialId));
+                    }
+                    builder.CloseConnectedFaceSet();
+                    builder.Build();
+                    result = builder.GetBuildResult();
+                    if (result.Outcome != TessellatedShapeBuilderOutcome.Nothing)
+                    {
+                        break;
+                    }
+                }
+                catch (Autodesk.Revit.Exceptions.ApplicationException ex)
+                {
+                    error = ex.Message;
+                    result = null;
+                }
+            }
+            if (result == null || result.Outcome == TessellatedShapeBuilderOutcome.Nothing)
+            {
+                error ??= "Revit's shape builder returned nothing";
                 return null;
             }
             IList<GeometryObject> geometry = result.GetGeometricalObjects();
@@ -95,7 +125,16 @@ namespace Pnyx.SweptPath.RevitIO
             DirectShape shape = DirectShape.CreateElement(doc, new ElementId(BuiltInCategory.OST_GenericModel));
             shape.ApplicationId = ApplicationId;
             shape.ApplicationDataId = dataId;
-            shape.SetShape(geometry);
+            try
+            {
+                shape.SetShape(geometry);
+            }
+            catch (Autodesk.Revit.Exceptions.ApplicationException ex)
+            {
+                doc.Delete(shape.Id);
+                error = ex.Message;
+                return null;
+            }
             try
             {
                 shape.SetName(name);

@@ -80,7 +80,7 @@ namespace Pnyx.SweptPath.Core
         /// </summary>
         public static PlanMesh Envelope(IReadOnlyList<Vec2> outline, double spacing)
         {
-            outline = RemoveClosePoints(outline, spacing / 20, true);
+            outline = SplitAtCrossings(RemoveClosePoints(outline, spacing / 20, true));
             var points = new List<Vec2>();
             int n = outline.Count;
             for (int i = 0; i < n; i++)
@@ -116,17 +116,103 @@ namespace Pnyx.SweptPath.Core
                 }
             }
 
+            points = RemoveDuplicates(points, spacing / 100);
             List<(int A, int B, int C)> triangles = Delaunay.Triangulate(points);
             var kept = new List<(int, int, int)>();
             foreach ((int a, int b, int c) in triangles)
             {
                 Vec2 centroid = (points[a] + points[b] + points[c]) * (1.0 / 3);
-                if (Polygon.Contains(outline, centroid))
+                if (Polygon.Contains(outline, centroid) && !IsSliver(points[a], points[b], points[c], spacing * 0.01))
                 {
                     kept.Add((a, b, c));
                 }
             }
             return Compact(points, kept);
+        }
+
+        /// <summary>Keeps the first of any points closer together than <paramref name="tolerance"/> (Delaunay needs distinct points).</summary>
+        private static List<Vec2> RemoveDuplicates(List<Vec2> points, double tolerance)
+        {
+            var grid = new HashSet<(long, long)>();
+            var kept = new List<Vec2>(points.Count);
+            foreach (Vec2 p in points)
+            {
+                long cx = (long)Math.Floor(p.X / tolerance), cy = (long)Math.Floor(p.Y / tolerance);
+                bool clash = false;
+                for (long dx = -1; dx <= 1 && !clash; dx++)
+                {
+                    for (long dy = -1; dy <= 1 && !clash; dy++)
+                    {
+                        clash = grid.Contains((cx + dx, cy + dy));
+                    }
+                }
+                if (!clash)
+                {
+                    grid.Add((cx, cy));
+                    kept.Add(p);
+                }
+            }
+            return kept;
+        }
+
+        /// <summary>True when the triangle's height over its longest side is below <paramref name="minHeight"/>.</summary>
+        private static bool IsSliver(Vec2 a, Vec2 b, Vec2 c, double minHeight)
+        {
+            double twiceArea = Math.Abs(Vec2.Cross(b - a, c - a));
+            double longest = Math.Max(Vec2.Distance(a, b), Math.Max(Vec2.Distance(b, c), Vec2.Distance(c, a)));
+            return longest <= 0 || twiceArea / longest < minHeight;
+        }
+
+        /// <summary>
+        /// Adds a vertex wherever two edges of the ring cross, so a self-crossing outline (a "bow tie") is meshed
+        /// as touching pieces instead of producing flat triangles along the crossing.
+        /// </summary>
+        public static List<Vec2> SplitAtCrossings(IReadOnlyList<Vec2> ring)
+        {
+            int n = ring.Count;
+            var extra = new List<(double T, Vec2 P)>[n];
+            bool any = false;
+            for (int i = 0; i < n; i++)
+            {
+                Vec2 a = ring[i], b = ring[(i + 1) % n];
+                for (int j = i + 2; j < n; j++)
+                {
+                    if (i == 0 && j == n - 1)
+                    {
+                        continue;
+                    }
+                    Vec2 c = ring[j], d = ring[(j + 1) % n];
+                    double denom = Vec2.Cross(b - a, d - c);
+                    if (Math.Abs(denom) < 1e-12)
+                    {
+                        continue;
+                    }
+                    double t = Vec2.Cross(c - a, d - c) / denom;
+                    double u = Vec2.Cross(c - a, b - a) / denom;
+                    if (t <= 1e-9 || t >= 1 - 1e-9 || u <= 1e-9 || u >= 1 - 1e-9)
+                    {
+                        continue;
+                    }
+                    Vec2 p = a + (b - a) * t;
+                    (extra[i] ??= new List<(double, Vec2)>()).Add((t, p));
+                    (extra[j] ??= new List<(double, Vec2)>()).Add((u, p));
+                    any = true;
+                }
+            }
+            if (!any)
+            {
+                return new List<Vec2>(ring);
+            }
+            var result = new List<Vec2>(n + 8);
+            for (int i = 0; i < n; i++)
+            {
+                result.Add(ring[i]);
+                if (extra[i] != null)
+                {
+                    result.AddRange(extra[i].OrderBy(e => e.T).Select(e => e.P));
+                }
+            }
+            return result;
         }
 
         /// <summary>

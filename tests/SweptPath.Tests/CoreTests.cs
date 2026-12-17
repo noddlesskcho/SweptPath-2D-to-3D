@@ -124,6 +124,56 @@ namespace Pnyx.SweptPath.Tests
             AssertSingleBoundaryLoop(mesh);
         }
 
+        public static IEnumerable<object[]> AwkwardOutlines()
+        {
+            // Units: feet, like the add-in. 50 mm and 300 mm spacing.
+            foreach (double spacing in new[] { 50 / 304.8, 300 / 304.8 })
+            {
+                yield return new object[] { "arrow head", spacing, new List<Vec2> { P(0, 0), P(1.2, 0.3), P(0, 0.6) } };
+                yield return new object[] { "thin strip", spacing, new List<Vec2> { P(0, 0), P(10, 0), P(10, 0.15), P(0, 0.15) } };
+                yield return new object[] { "bow tie", spacing, new List<Vec2> { P(0, 0), P(4, 3), P(4, 0), P(0, 3) } };
+                yield return new object[] { "far from origin", spacing, new List<Vec2> { P(370, 970), P(390, 970.3), P(390.2, 980), P(370.1, 979.8) } };
+                var notch = new List<Vec2> { P(0, 0), P(10, 0), P(10, 5), P(5.02, 5), P(5.01, 1), P(5, 5), P(0, 5) };
+                yield return new object[] { "needle notch", spacing, notch };
+            }
+        }
+
+        [Theory]
+        [MemberData(nameof(AwkwardOutlines))]
+        public void AwkwardOutlinesGiveCleanTriangles(string name, double spacing, List<Vec2> outline)
+        {
+            if (Polygon.SignedArea(outline) < 0)
+            {
+                outline.Reverse();
+            }
+            PlanMesh mesh = PlanMesher.Envelope(outline, spacing);
+            Assert.NotEmpty(mesh.Triangles);
+            foreach ((int a, int b, int c) in mesh.Triangles)
+            {
+                Vec2 pa = mesh.Vertices[a], pb = mesh.Vertices[b], pc = mesh.Vertices[c];
+                double area = Vec2.Cross(pb - pa, pc - pa) / 2;
+                double longest = Math.Max(Vec2.Distance(pa, pb), Math.Max(Vec2.Distance(pb, pc), Vec2.Distance(pc, pa)));
+                // Height of the triangle over its longest side must not collapse to nothing.
+                Assert.True(2 * area / longest > spacing * 0.01, $"{name}: sliver triangle {pa} {pb} {pc}");
+            }
+            Assert.Equal(mesh.Vertices.Count, mesh.Vertices.Distinct().Count());
+            if (name == "bow tie")
+            {
+                return; // two pieces touching at one point: cannot be one closed solid; Revit falls back to a mesh
+            }
+            var z = mesh.Vertices.Select(_ => 0.0).ToList();
+            List<(Vec3 A, Vec3 B, Vec3 C)> solid = SolidMesher.Build(mesh, z, 7);
+            var count = new Dictionary<(Vec3, Vec3), int>();
+            foreach ((Vec3 a, Vec3 b, Vec3 c) in solid)
+            {
+                foreach ((Vec3, Vec3) e in new[] { (a, b), (b, c), (c, a) })
+                {
+                    count[e] = count.TryGetValue(e, out int k) ? k + 1 : 1;
+                }
+            }
+            Assert.All(count, kv => Assert.True(kv.Value == 1 && count.ContainsKey((kv.Key.Item2, kv.Key.Item1)), name + ": open or doubled edge"));
+        }
+
         [Fact]
         public void StripHasTheRequestedWidth()
         {

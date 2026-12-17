@@ -50,8 +50,11 @@ namespace Pnyx.SweptPath.RevitIO
             return heights;
         }
 
-        /// <summary>The temporary 3D view the rays need: no template, no section box, floors, ramps and links shown.</summary>
-        public static View3D CreateView(Document doc)
+        /// <summary>
+        /// The temporary 3D view the rays need: no template, floors, ramps and links shown, and a section box
+        /// around the swept path so Revit only tests the floors near it.
+        /// </summary>
+        public static View3D CreateView(Document doc, BoundingBoxXYZ sectionBox)
         {
             ViewFamilyType type = new FilteredElementCollector(doc)
                 .OfClass(typeof(ViewFamilyType))
@@ -59,7 +62,7 @@ namespace Pnyx.SweptPath.RevitIO
                 .First(t => t.ViewFamily == ViewFamily.ThreeDimensional);
             View3D view = View3D.CreateIsometric(doc, type.Id);
             view.ViewTemplateId = ElementId.InvalidElementId;
-            view.IsSectionBoxActive = false;
+            view.SetSectionBox(sectionBox);
             foreach (BuiltInCategory category in new[] { BuiltInCategory.OST_Floors, BuiltInCategory.OST_Ramps, BuiltInCategory.OST_RvtLinks })
             {
                 var id = new ElementId(category);

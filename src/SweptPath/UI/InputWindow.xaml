@@ -76,7 +76,7 @@
                     <TextBox Grid.Row="2" Grid.Column="1" x:Name="WidthBox" Style="{StaticResource Field}" Margin="0,6,0,0" />
                     <TextBlock Grid.Row="2" Grid.Column="2" x:Name="WidthUnit" Text="mm" Style="{StaticResource Text.Muted}" VerticalAlignment="Center" Margin="6,6,0,0" />
 
-                    <TextBlock Grid.Row="3" Text="Point spacing (smaller follows the floor more closely, slower)" Style="{StaticResource Text.Body}"
+                    <TextBlock Grid.Row="3" Text="Point spacing, 100 to 2000 (300 suits most ramps; smaller is much slower)" Style="{StaticResource Text.Body}"
                                TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,6,8,0" />
                     <TextBox Grid.Row="3" Grid.Column="1" x:Name="SpacingBox" Style="{StaticResource Field}" Margin="0,6,0,0" />
                     <TextBlock Grid.Row="3" Grid.Column="2" Text="mm" Style="{StaticResource Text.Muted}" VerticalAlignment="Center" Margin="6,6,0,0" />

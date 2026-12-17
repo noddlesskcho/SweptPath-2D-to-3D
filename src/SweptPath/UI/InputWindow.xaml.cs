@@ -169,7 +169,7 @@ namespace Pnyx.SweptPath.UI
             }
             double height = Read(HeightBox.Text, "Vehicle height", 100, 20000, errors);
             double width = _model.Centrelines > 0 ? Read(WidthBox.Text, "Path width", 100, 50000, errors) : _model.WidthMm;
-            double spacing = Read(SpacingBox.Text, "Point spacing", 50, 2000, errors);
+            double spacing = Read(SpacingBox.Text, "Point spacing", 100, 2000, errors);
             if (errors.Count > 0)
             {
                 ErrorText.Text = string.Join("\n", errors);
