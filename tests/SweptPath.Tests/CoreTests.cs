@@ -77,6 +77,57 @@ namespace Pnyx.SweptPath.Tests
             Assert.Single(result.Centrelines);
             Assert.Single(result.Ignored);
         }
+
+        [Fact]
+        public void ClosedOutlineStaysWholeWhenOtherLinesTouchIt()
+        {
+            // An outer outline, an inner outline sharing a corner, and short marks touching the outer line.
+            var outer = new[] { P(0, 0), P(20, 0), P(20, 6), P(0, 6), P(0, 0) };
+            var inner = new[] { P(0, 0), P(10, 1), P(10, 5), P(1, 5), P(0, 0) };
+            var pieces = new List<IReadOnlyList<Vec2>>
+            {
+                outer,
+                inner,
+                new[] { P(5, 0), P(5, 2) },
+                new[] { P(5, 2), P(5, 0) },  // same mark drawn twice
+                new[] { P(15, 6), P(15, 3) },
+            };
+            ChainResult result = CurveChainer.Build(pieces, Options);
+            Assert.Equal(2, result.Envelopes.Count());
+            Assert.Contains(result.Envelopes, e => Math.Abs(e.Area - 120) < 1e-6);
+            Assert.Equal(2, result.Centrelines.Count());
+            Assert.Equal(1, result.DuplicateSegments);
+        }
+    }
+
+    public class PieceMatcherTests
+    {
+        private static Vec2 P(double x, double y) => new Vec2(x, y);
+
+        [Fact]
+        public void ClickFindsTheNearestLineAndPrefersTheClickedOneWhenLinesOverlap()
+        {
+            var pieces = new List<IReadOnlyList<Vec2>>
+            {
+                new[] { P(0, 0), P(10, 0) },
+                new[] { P(0, 0), P(5, 0), P(10, 0), P(10, 4) }, // lies on top of the first along y = 0
+                new[] { P(0, 3), P(10, 3) },
+            };
+            Assert.Equal(2, PieceMatcher.Nearest(pieces, P(4, 2.9), -1, 0.001));
+            Assert.Equal(0, PieceMatcher.Nearest(pieces, P(4, 0), 2, 0.001));
+            Assert.Equal(1, PieceMatcher.Nearest(pieces, P(4, 0), 4, 0.001));
+            Assert.Equal(-1, PieceMatcher.Nearest(new List<IReadOnlyList<Vec2>>(), P(0, 0), -1, 0.001));
+        }
+
+        [Fact]
+        public void FingerprintIsStableAndTellsPathsApart()
+        {
+            var a = new[] { P(0, 0), P(10, 0), P(10, 3) };
+            var b = new[] { P(0, 0), P(10, 0), P(10, 3.1) };
+            Assert.Equal(PieceMatcher.Fingerprint(a, false), PieceMatcher.Fingerprint(a.ToArray(), false));
+            Assert.NotEqual(PieceMatcher.Fingerprint(a, false), PieceMatcher.Fingerprint(b, false));
+            Assert.NotEqual(PieceMatcher.Fingerprint(a, false), PieceMatcher.Fingerprint(a, true));
+        }
     }
 
     public class MesherTests

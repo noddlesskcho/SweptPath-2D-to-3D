@@ -11,7 +11,8 @@
 
   <ItemGroup>
     <Compile Include="..\..\src\SweptPath\Core\*.cs" Link="Core\%(Filename)%(Extension)" />
-    <None Include="Data\**" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Local\ holds tests on real client drawings; it is never committed (see .gitignore). -->
+    <None Include="Local\**\*.txt" Link="Data\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

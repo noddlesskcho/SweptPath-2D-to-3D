@@ -2,3 +2,6 @@ bin/
 obj/
 *.user
 .vs/
+artifacts/
+# Tests on real client drawings stay on this computer only.
+tests/SweptPath.Tests/Local/
